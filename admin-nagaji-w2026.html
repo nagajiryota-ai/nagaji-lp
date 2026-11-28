@@ -697,7 +697,8 @@ table.agg-table td.num {
 </div>
 
 <script>
-const CLOUD_API_URL = 'https://api.restful-api.dev/objects/ff808181a09d98f701a1ae788da6485c';
+const PRIMARY_DB_URL = 'https://textdb.dev/api/data/d8a4f2c1-7b3e-49a0-9c5d-1e6f8a2b4c90';
+const BACKUP_API_URL = 'https://api.restful-api.dev/objects/ff808181a09d98f701a1ae788da6485c';
 
 const PRODUCTS = [
   { id: 1,  name: 'アルソア酵素',               short: '酵素',             gift: '2包添付（12〜2月）',    giftUnit: '包', giftPer: 2,  giftM12: true,  price: 10000, note: '12月も添付あり', cat: 'gift' },
@@ -770,16 +771,34 @@ function saveLocalOrders() {
 async function fetchCloudOrders() {
   try {
     $('syncStatus').textContent = '🔄 同期中...';
-    const res = await fetch(CLOUD_API_URL, { cache: 'no-store' });
-    if (res.ok) {
-      const json = await res.json();
-      if (json && json.data && Array.isArray(json.data.orders)) {
-        orders = json.data.orders;
-        saveLocalOrders();
-        renderAdminTables();
+    let loaded = null;
+    try {
+      const res = await fetch(PRIMARY_DB_URL, { cache: 'no-store' });
+      if (res.ok) {
+        const text = await res.text();
+        if (text) {
+          const json = JSON.parse(text);
+          if (json && Array.isArray(json.orders)) loaded = json.orders;
+        }
       }
+    } catch (e) {}
+
+    if (!loaded) {
+      const res2 = await fetch(BACKUP_API_URL, { cache: 'no-store' });
+      if (res2.ok) {
+        const json2 = await res2.json();
+        if (json2 && json2.data && Array.isArray(json2.data.orders)) loaded = json2.data.orders;
+      }
+    }
+
+    if (loaded) {
+      orders = loaded;
+      saveLocalOrders();
+      renderAdminTables();
       const nowStr = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       $('syncStatus').textContent = `✅ 自動同期済 (${nowStr})`;
+    } else {
+      throw new Error('読込失敗');
     }
   } catch (e) {
     $('syncStatus').textContent = '⚠️ オフライン（PC内データを表示中）';
@@ -791,14 +810,27 @@ async function pushCloudOrders() {
   renderAdminTables();
   try {
     $('syncStatus').textContent = '🔄 保存中...';
-    await fetch(CLOUD_API_URL, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'arsoa_winter_2026',
-        data: { orders }
-      })
-    });
+    let okCount = 0;
+    try {
+      const r1 = await fetch(PRIMARY_DB_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain' },
+        body: JSON.stringify({ orders })
+      });
+      if (r1.ok) okCount++;
+    } catch (e) {}
+    try {
+      const r2 = await fetch(BACKUP_API_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'arsoa_winter_2026',
+          data: { orders }
+        })
+      });
+      if (r2.ok) okCount++;
+    } catch (e) {}
+    if (okCount === 0) throw new Error('保存失敗');
     const nowStr = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     $('syncStatus').textContent = `✅ 自動同期済 (${nowStr})`;
   } catch (e) {
@@ -1398,7 +1430,13 @@ renderItems();
 updateSummary();
 renderAdminTables();
 fetchCloudOrders();
-setInterval(fetchCloudOrders, 10000);
+// タブを開き直したとき・画面がアクティブになったときに自動で最新データを同期（回数制限を消費しない安全設計）
+window.addEventListener('focus', () => {
+  if (!$('viewAdmin').hidden) fetchCloudOrders();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && !$('viewAdmin').hidden) fetchCloudOrders();
+});
 </script>
 </body>
 </html>

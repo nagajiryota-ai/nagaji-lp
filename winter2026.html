@@ -505,7 +505,8 @@ input:focus {
 </div>
 
 <script>
-const CLOUD_API_URL = 'https://api.restful-api.dev/objects/ff808181a09d98f701a1ae788da6485c';
+const PRIMARY_DB_URL = 'https://textdb.dev/api/data/d8a4f2c1-7b3e-49a0-9c5d-1e6f8a2b4c90';
+const BACKUP_API_URL = 'https://api.restful-api.dev/objects/ff808181a09d98f701a1ae788da6485c';
 
 const PRODUCTS = [
   { id: 1,  name: 'アルソア酵素',               gift: '2包添付（12〜2月）',    giftUnit: '包', giftPer: 2,  giftM12: true,  price: 10000, note: '12月も添付あり', cat: 'gift' },
@@ -827,6 +828,48 @@ $('btnCloseDone').addEventListener('click', () => {
   $('doneModal').hidden = true;
 });
 
+async function loadOrdersFromCloud() {
+  try {
+    const res = await fetch(PRIMARY_DB_URL, { cache: 'no-store' });
+    if (res.ok) {
+      const text = await res.text();
+      if (text) {
+        const json = JSON.parse(text);
+        if (json && Array.isArray(json.orders)) return json.orders;
+      }
+    }
+  } catch (e) {}
+  try {
+    const res2 = await fetch(BACKUP_API_URL, { cache: 'no-store' });
+    if (res2.ok) {
+      const json2 = await res2.json();
+      if (json2 && json2.data && Array.isArray(json2.data.orders)) return json2.data.orders;
+    }
+  } catch (e) {}
+  return [];
+}
+
+async function saveOrdersToCloud(ordersList) {
+  let okCount = 0;
+  try {
+    const r1 = await fetch(PRIMARY_DB_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ orders: ordersList })
+    });
+    if (r1.ok) okCount++;
+  } catch (e) {}
+  try {
+    const r2 = await fetch(BACKUP_API_URL, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'arsoa_winter_2026', data: { orders: ordersList } })
+    });
+    if (r2.ok) okCount++;
+  } catch (e) {}
+  return okCount > 0;
+}
+
 $('btnSubmitCloud').addEventListener('click', async () => {
   if (!pendingOrder) return;
   const btn = $('btnSubmitCloud');
@@ -834,14 +877,7 @@ $('btnSubmitCloud').addEventListener('click', async () => {
   btn.textContent = '送信中...';
 
   try {
-    const resGet = await fetch(CLOUD_API_URL, { cache: 'no-store' });
-    let currentOrders = [];
-    if (resGet.ok) {
-      const json = await resGet.json();
-      if (json && json.data && Array.isArray(json.data.orders)) {
-        currentOrders = json.data.orders;
-      }
-    }
+    const currentOrders = await loadOrdersFromCloud();
 
     const norm = s => (s || '').replace(/[\s　]+/g, '');
     const idx = currentOrders.findIndex(o => norm(o.name) === norm(pendingOrder.name));
@@ -851,16 +887,8 @@ $('btnSubmitCloud').addEventListener('click', async () => {
       currentOrders.push(pendingOrder);
     }
 
-    const resPut = await fetch(CLOUD_API_URL, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: 'arsoa_winter_2026',
-        data: { orders: currentOrders }
-      })
-    });
-
-    if (!resPut.ok) throw new Error('送信エラー');
+    const saved = await saveOrdersToCloud(currentOrders);
+    if (!saved) throw new Error('送信エラー');
 
     $('confirmModal').hidden = true;
     $('doneModal').hidden = false;
